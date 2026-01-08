@@ -36,6 +36,12 @@ class DownloadModule extends Page
     public function getCMSFields()
     {
         $fields = parent::getCMSFields();
+
+        $fields->removeByName([
+            'DownloadCategories',
+            'Downloads',
+        ]);
+        
         if (Config::inst()->get("DownloadModuleConfig")["CategoriesEnabled"]) {
             $fields->addFieldToTab(
                 'Root.Kategorien',
@@ -57,14 +63,7 @@ class DownloadModule extends Page
                 GridFieldConfig_RecordEditor::create()->addComponent(GridFieldOrderableRows::create("SortOrder"))
             )
         );
-        /*$fields->addFieldToTab(
-            'Root.Main',
-            DropdownField::create(
-                'FooterAsignment',
-                'Footer Bereich',
-                $this->dbObject("FooterAsignment")->enumValues()
-            )
-        );*/
+        
         $this->extend('updateDownloadCMSFields', $fields);
         return $fields;
     }
