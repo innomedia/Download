@@ -214,15 +214,25 @@ class Download extends DataObject
             if (!file_exists($file_filename)) {
                 $file_filename = Director::baseFolder() . "/public/assets/.protected" . str_replace("assets/", "", $store->getAsURL($this->File()->FileName, $this->File()->getHash()));
             }
+            
+            $tmpdir = null;
+            $absoluteFilePath = null;
             try {
-                if (strpos(strtolower($this->File()->FileName), ".pdf") !== false) {
-                    $cache_filename = str_replace(".pdf", "", str_replace("Uploads/", "", $this->File()->Name)) . ".jpg";
-                    $absoluteFilePath = "/tmp/" . $cache_filename;
-                    $command = self::$convert_path . ' ' . escapeshellarg($file_filename . '[' . (0) . ']') . ' -background "#FFFFFF" -flatten -quality 90 ' . escapeshellarg($absoluteFilePath);
+                // nur echte PDF-Endung, nicht ".pdf" irgendwo im Pfad
+                if (strtolower(pathinfo((string) $this->File()->FileName, PATHINFO_EXTENSION)) === "pdf" && file_exists($file_filename)) {
+                    $cache_filename = basename(str_replace(".pdf", "", str_replace("Uploads/", "", $this->File()->Name)) . ".jpg");
+                    // eigenes, nicht vorhersagbares Temp-Verzeichnis statt fester Datei in /tmp
+                    $tmpdir = rtrim(sys_get_temp_dir(), "/") . "/dl_" . bin2hex(random_bytes(8));
+                    if (!@mkdir($tmpdir, 0700)) {
+                        throw new \Exception("Temp-Verzeichnis konnte nicht angelegt werden");
+                    }
+
+                    $absoluteFilePath = $tmpdir . "/" . $cache_filename;
+                    $command = self::$convert_path . ' ' . escapeshellarg('pdf:' . $file_filename . '[' . (0) . ']') . ' -background "#FFFFFF" -flatten -quality 90 ' . escapeshellarg($absoluteFilePath);
                     $out = shell_exec($command);
                     if (file_exists($absoluteFilePath)) {
-                        $img = new Image();
-                        $img->setFromLocalFile($absoluteFilePath, 'Uploads/' . str_replace("/tmp/", "", $absoluteFilePath));
+                        $img = Image::create();
+                        $img->setFromLocalFile($absoluteFilePath, 'Uploads/' . $cache_filename);
                         $img->write();
                         $img->doPublish();
 
@@ -232,6 +242,15 @@ class Download extends DataObject
                 }
             } catch (\Exception $ex) {
 
+            } finally {
+                // Vorschaubild nicht in /tmp liegen lassen
+                if ($absoluteFilePath !== null && file_exists($absoluteFilePath)) {
+                    @unlink($absoluteFilePath);
+                }
+
+                if ($tmpdir !== null && is_dir($tmpdir)) {
+                    @rmdir($tmpdir);
+                }
             }
 
         }
