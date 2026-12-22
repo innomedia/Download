@@ -108,8 +108,8 @@ class DownloadModule extends Page
     {
         if(Config::inst()->get("DownloadModuleConfig") == null || Config::inst()->get("DownloadModuleConfig") != null && !array_key_exists("CanCreatePages",Config::inst()->get("DownloadModuleConfig")))
         {
-            //if not configured alway allow
-            return true;
+            //if not configured fall back to the default permission check
+            return parent::canCreate($member,$context);
         }
         
         return Config::inst()->get("DownloadModuleConfig")["CanCreatePages"] && parent::canCreate($member,$context);
