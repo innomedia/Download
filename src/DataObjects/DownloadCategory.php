@@ -103,6 +103,21 @@ class DownloadCategory extends DataObject
 
     public function SortedDownloads()
     {
-        return $this->Downloads()->sort("SortOrder ASC");
+        $downloads = $this->Downloads()->sort("SortOrder ASC");
+
+        // Downloads fremder Seiten nicht listen, wenn der Besucher deren Seite nicht sehen darf
+        $hidden = [];
+        foreach ($downloads as $download) {
+            if (!$download->DownloadModuleID || $download->DownloadModuleID == $this->DownloadModuleID) {
+                continue;
+            }
+
+            $page = $download->DownloadModule();
+            if ($page && $page->exists() && !$page->canView()) {
+                $hidden[] = $download->ID;
+            }
+        }
+
+        return $hidden === [] ? $downloads : $downloads->exclude("ID", $hidden);
     }
 }
