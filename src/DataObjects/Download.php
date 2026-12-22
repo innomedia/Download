@@ -16,6 +16,7 @@ use SilverStripe\Forms\CheckboxField;
 use SilverStripe\Forms\CheckboxSetField;
 use SilverStripe\Forms\TextField;
 use SilverStripe\ORM\DataObject;
+use SilverStripe\Versioned\Versioned;
 
 class Download extends DataObject
 {
@@ -320,6 +321,66 @@ class Download extends DataObject
         } else {
             $this->PublishFiles($page->CanViewType);
         }
+
+        $this->ProtectLiveFiles($restriction);
+    }
+
+    /**
+     * Zieht den Schutz am veröffentlichten Stand der Dateien nach. Ohne diesen
+     * Schritt bleibt eine bereits veröffentlichte Datei im öffentlichen
+     * Asset-Store, solange die Seite nicht erneut veröffentlicht wird.
+     * Maßgeblich ist der veröffentlichte Stand der Seite; ist die Seite noch
+     * nicht veröffentlicht, gilt der übergebene Schutz des Entwurfs.
+     * Es wird hier nur geschützt, nie freigegeben.
+     *
+     * @param array|null $fallbackRestriction
+     */
+    public function ProtectLiveFiles($fallbackRestriction = null): void
+    {
+        if (!$this->isInDB()) {
+            return;
+        }
+
+        $id = $this->ID;
+        Versioned::withVersionedMode(function () use ($id, $fallbackRestriction) {
+            Versioned::set_stage(Versioned::LIVE);
+            $live = static::get()->byID($id);
+            if (!$live || !$live->DownloadModuleID) {
+                return;
+            }
+
+            $page = $live->DownloadModule();
+            $restriction = $page && $page->exists() ? self::get_view_restriction($page) : $fallbackRestriction;
+            if ($restriction === null || $live->SharesFilesWithPublicPage()) {
+                return;
+            }
+
+            $live->ProtectFiles($restriction['type'], $restriction['groups'], $restriction['members']);
+        });
+    }
+
+    /**
+     * Hängt Datei oder Vorschaubild zusätzlich an einem Download einer
+     * öffentlichen Seite (im aktuellen Stand)?
+     */
+    public function SharesFilesWithPublicPage(): bool
+    {
+        $fileids = array_values(array_filter([(int) $this->FileID, (int) $this->PreviewThumbnailID]));
+        if ($fileids === []) {
+            return false;
+        }
+
+        $others = static::get()
+            ->exclude("ID", $this->ID)
+            ->filterAny(["FileID" => $fileids, "PreviewThumbnailID" => $fileids]);
+        foreach ($others as $other) {
+            $page = $other->DownloadModule();
+            if ($page && $page->exists() && self::get_view_restriction($page) === null) {
+                return true;
+            }
+        }
+
+        return false;
     }
     
 }
