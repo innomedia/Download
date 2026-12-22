@@ -51,6 +51,10 @@ class Download extends DataObject
     }
     public function PublishFile($file, $CanViewType)
     {
+        if (!$file || !$file->exists()) {
+            return;
+        }
+
         $writefile = false;
         if ($file->CanViewType != $CanViewType) {
             $file->CanViewType = $CanViewType;
@@ -68,14 +72,25 @@ class Download extends DataObject
         }
     }
 
-    public function ProtectFiles($CanViewType, $ViewerGroups)
+    public function ProtectFiles($CanViewType, $ViewerGroups, $ViewerMembers = null)
     {
-        $this->ProtectFile($this->File(), $CanViewType, $ViewerGroups);
-        $this->ProtectFile($this->PreviewThumbnail(), $CanViewType, $ViewerGroups);
+        $this->ProtectFile($this->File(), $CanViewType, $ViewerGroups, $ViewerMembers);
+        $this->ProtectFile($this->PreviewThumbnail(), $CanViewType, $ViewerGroups, $ViewerMembers);
         $this->extend("UpdateProtectFiles", $CanViewType, $ViewerGroups);
     }
-    public function ProtectFile($file, $CanViewType, $ViewerGroups = null)
+    
+    public function ProtectFile($file, $CanViewType, $ViewerGroups = null, $ViewerMembers = null)
     {
+        if (!$file || !$file->exists()) {
+            return;
+        }
+
+        if ($CanViewType == "OnlyTheseMembers" && !$file->hasMethod('ViewerMembers')) {
+            // Datei kennt keine Einzelpersonen: sicherheitshalber nur für Administratoren
+            $CanViewType = "OnlyTheseUsers";
+            $ViewerGroups = null;
+        }
+
         $writefile = false;
         if ($file->CanViewType != $CanViewType) {
             $file->CanViewType = $CanViewType;
@@ -103,7 +118,26 @@ class Download extends DataObject
             }
         }
 
-        if ($writefile == true) {
+        if ($file->hasMethod('ViewerMembers')) {
+            $memberids = [];
+            if ($CanViewType == "OnlyTheseMembers" && $ViewerMembers != null) {
+                foreach ($ViewerMembers as $member) {
+                    $memberids[] = $member->ID;
+                    if ($file->ViewerMembers()->filter("ID", $member->ID)->Count() == 0) {
+                        $file->ViewerMembers()->add($member);
+                        $writefile = true;
+                    }
+                }
+            }
+
+            $removedMembers = $memberids !== [] ? $file->ViewerMembers()->exclude("ID", $memberids) : $file->ViewerMembers();
+            foreach ($removedMembers as $removedMember) {
+                $file->ViewerMembers()->remove($removedMember);
+                $writefile = true;
+            }
+        }
+
+        if ($writefile) {
             $file->write();
         }
     }
@@ -197,11 +231,71 @@ class Download extends DataObject
             $this->TagSortTitle = $this->Title;
             $this->write();
         }
-        $protecteddownloadmodule = $this->DownloadModule()->ViewerGroups()->Count() > 0 && $this->DownloadModule()->CanViewType == "OnlyTheseUsers" || $this->DownloadModule()->CanViewType == "LoggedInUsers";
-        if ($protecteddownloadmodule) {
-            $this->ProtectFiles($this->DownloadModule()->CanViewType, $this->DownloadModule()->ViewerGroups());
+        
+        $this->SyncFileProtection();
+    }
+
+    /**
+     * Ermittelt den tatsächlich wirksamen Seitenschutz einer Seite. Bei
+     * CanViewType "Inherit" entscheidet die Elternkette, zuletzt die SiteConfig.
+     *
+     * @param \SilverStripe\CMS\Model\SiteTree $page
+     * @return array|null null = öffentlich, sonst ['type' => ..., 'groups' => ..., 'members' => ...]
+     */
+    public static function get_view_restriction($page): ?array
+    {
+        if (!$page || !$page->exists()) {
+            return null;
+        }
+
+        $record = $page;
+        for ($i = 0; $i < 100 && $record->CanViewType === 'Inherit'; $i++) {
+            $parent = $record->ParentID ? $record->Parent() : null;
+            if (!$parent || !$parent->exists()) {
+                $record = $page->getSiteConfig();
+                break;
+            }
+
+            $record = $parent;
+        }
+
+        if (!$record) {
+            return null;
+        }
+
+        switch ($record->CanViewType) {
+            case 'LoggedInUsers':
+                return ['type' => 'LoggedInUsers', 'groups' => null, 'members' => null];
+            case 'OnlyTheseUsers':
+                // ohne Gruppe = nur Administratoren, also ebenfalls geschützt
+                return ['type' => 'OnlyTheseUsers', 'groups' => $record->ViewerGroups(), 'members' => null];
+            case 'OnlyTheseMembers':
+                return [
+                    'type' => 'OnlyTheseMembers',
+                    'groups' => null,
+                    'members' => $record->hasMethod('ViewerMembers') ? $record->ViewerMembers() : null,
+                ];
+        }
+
+        return null;
+    }
+
+    /**
+     * Gleicht den Schutz von Datei und Vorschaubild mit dem Schutz der Seite ab.
+     * Downloads ohne Seite werden nicht angefasst.
+     */
+    public function SyncFileProtection(): void
+    {
+        $page = $this->DownloadModule();
+        if (!$page || !$page->exists()) {
+            return;
+        }
+
+        $restriction = self::get_view_restriction($page);
+        if ($restriction !== null) {
+            $this->ProtectFiles($restriction['type'], $restriction['groups'], $restriction['members']);
         } else {
-            $this->PublishFiles($this->DownloadModule()->CanViewType);
+            $this->PublishFiles($page->CanViewType);
         }
     }
     

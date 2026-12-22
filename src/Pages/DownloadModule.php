@@ -81,12 +81,14 @@ class DownloadModule extends Page
     public function onAfterWrite()
     {
         parent::onAfterWrite();
-        $protecteddownloadmodule = $this->ViewerGroups()->Count() > 0 && $this->CanViewType == "OnlyTheseUsers" || $this->CanViewType == "LoggedInUsers";
+        // wirksamer Schutz, auch wenn er von Elternseite oder SiteConfig geerbt ist
+        $restriction = Download::get_view_restriction($this);
+        $protecteddownloadmodule = $restriction !== null;
         foreach($this->Downloads() as $Download)
         {
             if($protecteddownloadmodule)
             {
-                $Download->ProtectFiles($this->CanViewType,$this->ViewerGroups());
+                $Download->ProtectFiles($restriction['type'],$restriction['groups'],$restriction['members']);
             }
             $Download->write();
             if(!$protecteddownloadmodule)
