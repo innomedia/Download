@@ -14,11 +14,21 @@ use SilverStripe\Forms\CheckboxField;
 use SilverStripe\Forms\CheckboxSetField;
 use SilverStripe\Forms\TextField;
 use SilverStripe\ORM\DataObject;
+use SilverStripe\ORM\DB;
 use SilverStripe\Versioned\Versioned;
 
 class Download extends DataObject
 {
     public static $convert_path = '/usr/bin/convert';
+
+    /**
+     * Beim dev/build den Dateischutz bestehender Downloads nachziehen
+     */
+    private static $sync_protection_on_build = true;
+
+    protected static $protection_synced = false;
+
+    protected static $protected_writes = 0;
 
     private static $table_name = 'Downloads';
 
@@ -140,6 +150,7 @@ class Download extends DataObject
 
         if ($writefile) {
             $file->write();
+            self::$protected_writes++;
         }
     }
 
@@ -234,6 +245,47 @@ class Download extends DataObject
         }
         
         $this->SyncFileProtection();
+    }
+
+    /**
+     * Zieht beim dev/build den Dateischutz aller Downloads geschützter Seiten
+     * nach (Bestandsdaten). Es wird nur geschützt, nie freigegeben; Dateien,
+     * die auch an einer öffentlichen Download-Seite hängen, bleiben unberührt.
+     * Abschaltbar über Download\Download.sync_protection_on_build: false
+     */
+    public function requireDefaultRecords()
+    {
+        parent::requireDefaultRecords();
+        if (self::$protection_synced || !static::config()->get('sync_protection_on_build')) {
+            return;
+        }
+
+        self::$protection_synced = true;
+        $errors = 0;
+        Versioned::withVersionedMode(function () use (&$errors) {
+            Versioned::set_stage(Versioned::DRAFT);
+            foreach (static::get()->filter("DownloadModuleID:GreaterThan", 0) as $download) {
+                try {
+                    $page = $download->DownloadModule();
+                    $restriction = $page && $page->exists() ? self::get_view_restriction($page) : null;
+                    if ($restriction !== null && !$download->SharesFilesWithPublicPage()) {
+                        $download->ProtectFiles($restriction['type'], $restriction['groups'], $restriction['members']);
+                    }
+
+                    $download->ProtectLiveFiles($restriction);
+                } catch (\Throwable $throwable) {
+                    $errors++;
+                }
+            }
+        });
+
+        if (self::$protected_writes > 0 || $errors > 0) {
+            DB::alteration_message(
+                'Downloads: Dateischutz an ' . self::$protected_writes . ' Datei-Datensaetzen nachgezogen'
+                . ($errors > 0 ? ', ' . $errors . ' Downloads mit Fehler uebersprungen' : ''),
+                $errors > 0 ? 'error' : 'changed'
+            );
+        }
     }
 
     /**
